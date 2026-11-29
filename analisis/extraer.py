@@ -4,6 +4,10 @@
 Uso:  python analisis/extraer.py
 Una fila por corrida. Tiempo principal: 'elapsed_s' (linea 'Elapsed time' del OUTCAR);
 't_wall_s' es el tiempo medido por el job alrededor de srun (incluye arranque de MPI).
+
+Agregado de ultimo momento (anomalia de C.2: ENCUT 300 tardo mas que 400):
+t_scf_min_s, t_scf_max_s (iteracion SCF mas rapida y mas lenta) y fft_puntos (NGX*NGY*NGZ),
+para separar el costo propio de cada ENCUT del ruido del nodo compartido.
 """
 import csv
 import re
@@ -23,7 +27,7 @@ PATRONES = {  # se toma la ULTIMA coincidencia en el OUTCAR
     "e_sigma0_eV": r"energy\(sigma->0\)\s*=\s*(-?\d+\.\d+)",
 }
 CAMPOS = ["tag", "parte", "rep", "nmpi", "nomp", "omp_threads", "p", "kpar", "ncore", "kmesh", "incar_set",
-          "partition", "modulo", "nodes", "jobid", "t_wall_s", "elapsed_s", "n_scf", "t_scf_medio_s",
+          "partition", "modulo", "nodes", "jobid", "t_wall_s", "elapsed_s", "n_scf", "t_scf_medio_s", "t_scf_min_s", "t_scf_max_s", "fft_puntos",
           "maxmem_kb", "nkpts", "nbands", "nplwv", "toten_eV", "e_sigma0_eV", "mag",
           "convergido", "carpeta"]
 
@@ -48,6 +52,11 @@ def leer_corrida(carpeta):
         fila[campo] = m[-1] if m else ""
     loops = re.findall(r"LOOP:\s+cpu time\s+[\d.]+:\s+real time\s+([\d.]+)", texto)
     fila["t_scf_medio_s"] = f"{sum(map(float, loops)) / len(loops):.3f}" if loops else ""
+    # la iteracion mas rapida es la menos contaminada por otros procesos del nodo
+    fila["t_scf_min_s"] = f"{min(map(float, loops)):.3f}" if loops else ""
+    fila["t_scf_max_s"] = f"{max(map(float, loops)):.3f}" if loops else ""
+    ng = re.search(r"dimension x,y,z NGX\s*=\s*(\d+)\s*NGY\s*=\s*(\d+)\s*NGZ\s*=\s*(\d+)", texto)
+    fila["fft_puntos"] = int(ng.group(1)) * int(ng.group(2)) * int(ng.group(3)) if ng else ""
     fila["convergido"] = int("EDIFF is reached" in texto)
     osz = carpeta / "OSZICAR"
     if osz.exists():

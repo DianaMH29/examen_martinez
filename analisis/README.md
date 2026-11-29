@@ -57,6 +57,8 @@ Recorre cada carpeta `runs/*/` que tenga `meta.txt` y escribe **una fila por cor
 | `meta.txt` | `tag`, `parte`, `rep`, `nmpi`, `nomp`, `omp_threads`, `kpar`, `ncore`, `kmesh`, `incar_set`, `partition`, `modulo`, `nodes`, `jobid`, `t_wall_s` |
 | `OUTCAR` (última coincidencia) | `elapsed_s`, `maxmem_kb`, `nkpts`, `nbands`, `nplwv`, `toten_eV`, `e_sigma0_eV` |
 | `OUTCAR` (líneas `LOOP:`) | `t_scf_medio_s`: tiempo real promedio de cada paso SCF |
+| `OUTCAR` (líneas `LOOP:`) ⚑ | `t_scf_min_s`, `t_scf_max_s`: iteración SCF más rápida y más lenta |
+| `OUTCAR` (`NGX`, `NGY`, `NGZ`) ⚑ | `fft_puntos`: tamaño de la malla FFT (`NGX × NGY × NGZ`) |
 | `OUTCAR` | `convergido` = 1 si aparece `EDIFF is reached` |
 | `OSZICAR` | `n_scf`: número de pasos SCF. `mag`: magnetización final |
 | Calculadas | `p = nmpi × nomp` (CPUs de Slurm). `carpeta` = nombre de la carpeta en `runs/` |
@@ -71,6 +73,8 @@ Recorre cada carpeta `runs/*/` que tenga `meta.txt` y escribe **una fila por cor
 - Si una carpeta está rota, la avisa con `[aviso]` y sigue con las demás.
 
 > Las corridas que fallaron antes de escribir `meta.txt` **no aparecen**, porque el script solo busca carpetas con ese archivo.
+
+⚑ = agregado de último momento; ver [la sección final](#agregado-de-último-momento-anomalía-de-encut-300).
 
 ---
 
@@ -163,7 +167,10 @@ Hay dos series, y solo se usan las corridas que convergieron:
 - **Referencia:** el valor **más alto** del parámetro, no la corrida más lenta.
 - **Error:** `|E − E_ref|` en **meV por átomo**, con 5 átomos.
 - **Rendimiento:** `−Δlog₁₀(error) / Δlog₁₀(tiempo)` entre puntos seguidos. Dice cuántas décadas de error se ganan por cada década de tiempo. **Si baja de ~1, ya no vale la pena subir la precisión.**
-- Figura log–log de error contra tiempo, con cada punto anotado con su valor y una línea guía en 1 meV/átomo.
+- La figura tiene dos paneles:
+  - **(a) Error contra costo:** log–log de error contra tiempo, con cada punto anotado con su valor y una línea guía en 1 meV/átomo.
+  - **(b) Costo por iteración contra ENCUT** ⚑: tiempo medio por iteración SCF, la iteración más rápida y una franja con el rango entre la más rápida y la más lenta. Solo para la serie ENCUT.
+- Las tablas incluyen, además, `fft_puntos`, `t_scf_medio_s`, `t_scf_min_s` y `t_scf_max_s` ⚑.
 - Salidas: `datos/tabla_C2E.csv`, `datos/tabla_C2K.csv` y `analisis/figuras/precision_vs_costo.{pdf,png}`.
 
 ---
@@ -191,3 +198,31 @@ Hay dos series, y solo se usan las corridas que convergieron:
 - **Hay textos fijos en las figuras.** Las leyendas de C.2 dicen "malla 12×12×1" y "ENCUT 400 eV". Si el caso base elegido en la calibración es otro, hay que cambiarlas en `precision.py`.
 - **B.1 necesita el punto `n = 1`.** Sin él, `E_w` no se puede calcular y el script falla.
 - **C.1 no filtra por convergencia,** a diferencia de los demás análisis. Una corrida que no convergió entraría en la tabla de reproducibilidad.
+
+---
+
+## Agregado de último momento: anomalía de ENCUT 300
+
+Estos cambios se hicieron al final, para responder una pregunta que surgió al ver los resultados de C.2: **¿por qué la corrida con ENCUT = 300 eV tardó más que la de 400 eV?** Con menos ondas planas debería ser más barata.
+
+### Qué se agregó
+
+| Script | Cambio |
+|---|---|
+| `extraer.py` | Columnas `t_scf_min_s`, `t_scf_max_s` (iteración SCF más rápida y más lenta) y `fft_puntos` (tamaño de la malla FFT) |
+| `precision.py` | Panel **(b)** en `precision_vs_costo`: costo por iteración contra ENCUT (media, mínimo y rango). Las tablas de C.2 incluyen las columnas nuevas |
+
+La idea es **separar el costo propio de cada ENCUT del ruido del nodo compartido**. El tiempo total mezcla el número de iteraciones con lo que tarda cada una, y una sola corrida por punto puede verse afectada por otros jobs en el nodo. La **iteración más rápida** es la menos afectada por esa interferencia, así que estima mejor el costo real.
+
+### Qué se encontró
+
+- Las cuatro corridas hicieron **el mismo trabajo**: 28 iteraciones y un número de aplicaciones de Hψ (`ncg`) que difiere en menos de 0.5 %.
+- A 300 eV la **malla FFT es la más pequeña**, así que cada iteración debería ser la más barata.
+- Extrapolando el costo por Hψ, a 300 eV se esperaban **≈ 1.6 ms**, pero se midieron **2.2 ms**. Es una ralentización **homogénea de ≈ 38 %**: incluso su iteración más rápida (11.2 s) superó a la de 400 eV (10.7 s).
+- **Causa más probable:** interferencia en el nodo compartido, ya sea contención de memoria y caché L3 o un Turbo Boost más bajo. Como hay una sola corrida por punto, **no se puede confirmar** sin repetirla.
+- 300 eV coincide con el `ENMIN` del POTCAR del oxígeno. Eso explica su **error grande (31.16 meV/átomo)**, pero **no su tiempo**.
+
+### Limitaciones
+
+- El panel (b) solo aparece si `tiempos.csv` se generó con la versión actual de `extraer.py`. Con un CSV viejo queda vacío.
+- La conclusión sobre la causa es una hipótesis. Para confirmarla habría que repetir ENCUT = 300 y 400 eV varias veces, idealmente con el nodo vacío.
